@@ -259,7 +259,7 @@ jobs:
 
                   val likeAction = customActions.firstOrNull { act ->
                       val id = act.action.lowercase()
-                      val name = act.name?.toString()?.lowercase() ?: ""
+                      val name = act.name.toString().lowercase()
                       id.contains("fav") || id.contains("like") || id.contains("heart") || id.contains("love") || id.contains("collection") ||
                       name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace")
                   }
@@ -268,7 +268,10 @@ jobs:
                       target.transportControls.sendCustomAction(likeAction, likeAction.extras)
                       lastActionLog = " • ♥ Inviato (${likeAction.action})"
                   } else {
-                      target.transportControls.setRating(Rating.newHeartRating(true))
+                      val heartRating = Rating.newHeartRating(true)
+                      if (heartRating != null) {
+                          target.transportControls.setRating(heartRating)
+                      }
                       val available = customActions.joinToString(",") { it.action }
                       lastActionLog = if (available.isNotEmpty()) " • ♥ Rating ($available)" else " • ♥ HeartRating"
                   }
@@ -277,12 +280,12 @@ jobs:
               private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Boolean {
                   val rating = meta.getRating(MediaMetadata.RATING_HEART)
                       ?: meta.getRating(MediaMetadata.RATING_THUMB_UP_DOWN)
-                  if (rating != null && (rating.hasHeart() || rating.isThumbUp)) return true
+                  if (rating != null && (rating.hasHeart() || rating.isThumbUp())) return true
 
                   val customActions = state.customActions ?: emptyList()
                   return customActions.any { act ->
                       val id = act.action.lowercase()
-                      val name = act.name?.toString()?.lowercase() ?: ""
+                      val name = act.name.toString().lowercase()
                       id.contains("unfav") || id.contains("unlike") || id.contains("remove") || id.contains("liked") || id.contains("favorited") ||
                       name.contains("rimuovi") || name.contains("remove")
                   }
