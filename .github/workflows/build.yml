@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vinylonair.teslabridge"
                   minSdk 26
                   targetSdk 34
-                  versionCode 3
-                  versionName "3.0"
+                  versionCode 4
+                  versionName "4.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -159,7 +159,8 @@ jobs:
                           try {
                               val obj = JSONObject(jsonStr)
                               if (obj.optString("action") == "like") {
-                                  triggerTidalLike()
+                                  val desiredLiked = if (obj.has("liked")) obj.optBoolean("liked") else null
+                                  triggerTidalLike(desiredLiked)
                               }
                           } catch (e: Exception) {
                           }
@@ -249,9 +250,9 @@ jobs:
                   }
               }
 
-              private fun triggerTidalLike() {
+              private fun triggerTidalLike(desiredLiked: Boolean?) {
                   val target = getTidalController() ?: run {
-                      lastActionLog = " • Like fallito: Tidal non attivo"
+                      lastActionLog = " • Azione fallita: Tidal non attivo"
                       return
                   }
                   val state = target.playbackState
@@ -261,19 +262,19 @@ jobs:
                       val id = act.action.lowercase()
                       val name = act.name.toString().lowercase()
                       id.contains("fav") || id.contains("like") || id.contains("heart") || id.contains("love") || id.contains("collection") ||
-                      name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace")
+                      name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace") || name.contains("rimuovi")
                   }
 
+                  val setTo = desiredLiked ?: true
                   if (likeAction != null) {
                       target.transportControls.sendCustomAction(likeAction, likeAction.extras)
-                      lastActionLog = " • ♥ Inviato (${likeAction.action})"
+                      lastActionLog = if (setTo) " • ♥ Aggiunto (${likeAction.action})" else " • ♡ Rimosso (${likeAction.action})"
                   } else {
-                      val heartRating = Rating.newHeartRating(true)
+                      val heartRating = Rating.newHeartRating(setTo)
                       if (heartRating != null) {
                           target.transportControls.setRating(heartRating)
                       }
-                      val available = customActions.joinToString(",") { it.action }
-                      lastActionLog = if (available.isNotEmpty()) " • ♥ Rating ($available)" else " • ♥ HeartRating"
+                      lastActionLog = if (setTo) " • ♥ Aggiunto" else " • ♡ Rimosso"
                   }
               }
 
@@ -386,7 +387,7 @@ jobs:
                       setPadding(64, 64, 64, 64)
                   }
                   val title = TextView(this).apply {
-                      text = "VinylOnAir • Tesla Bridge v3"
+                      text = "VinylOnAir • Tesla Bridge v4"
                       textSize = 22f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -454,5 +455,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VOA-Tesla-Bridge-v3
+          name: VOA-Tesla-Bridge-v4
           path: app/build/outputs/apk/debug/app-debug.apk
