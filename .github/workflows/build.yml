@@ -278,8 +278,8 @@ jobs:
               }
 
               private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Boolean {
-                  val rating = meta.getRating(MediaMetadata.RATING_HEART)
-                      ?: meta.getRating(MediaMetadata.RATING_THUMB_UP_DOWN)
+                  val rating = meta.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
+                      ?: meta.getRating(MediaMetadata.METADATA_KEY_RATING)
                   if (rating != null && (rating.hasHeart() || rating.isThumbUp())) return true
 
                   val customActions = state.customActions ?: emptyList()
