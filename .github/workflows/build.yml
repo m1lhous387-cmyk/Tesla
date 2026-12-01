@@ -4,7 +4,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -161,7 +161,8 @@ jobs:
                               if (obj.optString("action") == "like") {
                                   triggerTidalLike()
                               }
-                          } catch (_: Exception) {}
+                          } catch (e: Exception) {
+                          }
                       }
                   }
               }
@@ -243,7 +244,7 @@ jobs:
                       val controllers = msm.getActiveSessions(listener)
                       controllers.firstOrNull { it.packageName.contains("tidal", ignoreCase = true) }
                           ?: controllers.firstOrNull()
-                  } catch (_: Exception) {
+                  } catch (e: Exception) {
                       null
                   }
               }
