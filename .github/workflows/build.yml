@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vinylonair.teslabridge"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 3
+                  versionName "3.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -121,12 +121,14 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.media.MediaMetadata
+          import android.media.Rating
           import android.media.session.MediaController
           import android.media.session.MediaSessionManager
           import android.media.session.PlaybackState
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.webkit.JavascriptInterface
           import android.webkit.WebView
           import android.webkit.WebViewClient
           import org.json.JSONObject
@@ -140,12 +142,27 @@ jobs:
               private lateinit var webView: WebView
               private val handler = Handler(Looper.getMainLooper())
               private var roomId = "TESLA-DAVIDE"
+              private var lastActionLog = ""
 
               private val pollRunnable = object : Runnable {
                   override fun run() {
                       if (!isServiceRunning) return
                       readTidalAndSend()
                       handler.postDelayed(this, 1000)
+                  }
+              }
+
+              inner class JsBridge {
+                  @JavascriptInterface
+                  fun onRemoteCommand(jsonStr: String) {
+                      handler.post {
+                          try {
+                              val obj = JSONObject(jsonStr)
+                              if (obj.optString("action") == "like") {
+                                  triggerTidalLike()
+                              }
+                          } catch (_: Exception) {}
+                      }
                   }
               }
 
@@ -176,8 +193,11 @@ jobs:
                       settings.javaScriptEnabled = true
                       settings.domStorageEnabled = true
                       webViewClient = WebViewClient()
+                      addJavascriptInterface(JsBridge(), "AndroidBridge")
                   }
-                  val topic = "vinylonair/tesla/" + roomId.uppercase().replace(Regex("[^A-Z0-9-]"), "")
+                  val cleanRoom = roomId.uppercase().replace(Regex("[^A-Z0-9-]"), "")
+                  val topic = "vinylonair/tesla/$cleanRoom"
+                  val cmdTopic = "vinylonair/tesla/$cleanRoom/cmd"
                   val html = """
                       <!DOCTYPE html>
                       <html>
@@ -190,9 +210,17 @@ jobs:
                           reconnectPeriod: 2000
                         });
                         window.mqttConnected = false;
-                        client.on('connect', () => { window.mqttConnected = true; });
+                        client.on('connect', () => {
+                          window.mqttConnected = true;
+                          client.subscribe('$cmdTopic');
+                        });
                         client.on('close', () => { window.mqttConnected = false; });
                         client.on('offline', () => { window.mqttConnected = false; });
+                        client.on('message', (t, msg) => {
+                          if (t === '$cmdTopic' && window.AndroidBridge) {
+                            window.AndroidBridge.onRemoteCommand(msg.toString());
+                          }
+                        });
 
                         window.sendTrack = function(jsonStr) {
                           if (client && client.connected) {
@@ -208,19 +236,64 @@ jobs:
                   webView.loadDataWithBaseURL("https://vinylonair.com", html, "text/html", "UTF-8", null)
               }
 
-              private fun readTidalAndSend() {
-                  try {
+              private fun getTidalController(): MediaController? {
+                  return try {
                       val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
                       val listener = ComponentName(this, TidalListenerService::class.java)
-                      val controllers: List<MediaController> = msm.getActiveSessions(listener)
+                      val controllers = msm.getActiveSessions(listener)
+                      controllers.firstOrNull { it.packageName.contains("tidal", ignoreCase = true) }
+                          ?: controllers.firstOrNull()
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
 
-                      if (controllers.isEmpty()) {
+              private fun triggerTidalLike() {
+                  val target = getTidalController() ?: run {
+                      lastActionLog = " • Like fallito: Tidal non attivo"
+                      return
+                  }
+                  val state = target.playbackState
+                  val customActions = state?.customActions ?: emptyList()
+
+                  val likeAction = customActions.firstOrNull { act ->
+                      val id = act.action.lowercase()
+                      val name = act.name?.toString()?.lowercase() ?: ""
+                      id.contains("fav") || id.contains("like") || id.contains("heart") || id.contains("love") || id.contains("collection") ||
+                      name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace")
+                  }
+
+                  if (likeAction != null) {
+                      target.transportControls.sendCustomAction(likeAction, likeAction.extras)
+                      lastActionLog = " • ♥ Inviato (${likeAction.action})"
+                  } else {
+                      target.transportControls.setRating(Rating.newHeartRating(true))
+                      val available = customActions.joinToString(",") { it.action }
+                      lastActionLog = if (available.isNotEmpty()) " • ♥ Rating ($available)" else " • ♥ HeartRating"
+                  }
+              }
+
+              private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Boolean {
+                  val rating = meta.getRating(MediaMetadata.RATING_HEART)
+                      ?: meta.getRating(MediaMetadata.RATING_THUMB_UP_DOWN)
+                  if (rating != null && (rating.hasHeart() || rating.isThumbUp)) return true
+
+                  val customActions = state.customActions ?: emptyList()
+                  return customActions.any { act ->
+                      val id = act.action.lowercase()
+                      val name = act.name?.toString()?.lowercase() ?: ""
+                      id.contains("unfav") || id.contains("unlike") || id.contains("remove") || id.contains("liked") || id.contains("favorited") ||
+                      name.contains("rimuovi") || name.contains("remove")
+                  }
+              }
+
+              private fun readTidalAndSend() {
+                  try {
+                      val target = getTidalController()
+                      if (target == null) {
                           liveStatus = "Nessun player attivo sul telefono"
                           return
                       }
-
-                      val target = controllers.firstOrNull { it.packageName.contains("tidal", ignoreCase = true) }
-                          ?: controllers.first()
 
                       val meta = target.metadata
                       val state = target.playbackState
@@ -235,6 +308,7 @@ jobs:
                       val durationSec = (meta.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000.0)
                       val posSec = (state.position / 1000.0)
                       val isPlaying = (state.state == PlaybackState.STATE_PLAYING)
+                      val isLiked = detectLikedState(meta, state)
 
                       val payload = JSONObject().apply {
                           put("artist", artist)
@@ -242,12 +316,13 @@ jobs:
                           put("position", posSec)
                           put("duration", if (durationSec > 0) durationSec else 210.0)
                           put("isPlaying", isPlaying)
+                          put("isLiked", isLiked)
                       }
                       val escaped = payload.toString().replace("\\", "\\\\").replace("'", "\\'")
                       webView.evaluateJavascript("window.sendTrack ? window.sendTrack('$escaped') : 'WAIT'") { res ->
                           val cleanRes = res?.replace("\"", "") ?: ""
                           liveStatus = if (cleanRes == "OK") {
-                              "Inviato: $artist - $title (${posSec.toInt()}s)"
+                              "Inviato: $artist - $title (${posSec.toInt()}s)$lastActionLog"
                           } else {
                               "Letto: $artist - $title (Connessione cloud...)"
                           }
@@ -307,7 +382,7 @@ jobs:
                       setPadding(64, 64, 64, 64)
                   }
                   val title = TextView(this).apply {
-                      text = "VinylOnAir • Tesla Bridge v2"
+                      text = "VinylOnAir • Tesla Bridge v3"
                       textSize = 22f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -375,5 +450,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VOA-Tesla-Bridge-v2
+          name: VOA-Tesla-Bridge-v3
           path: app/build/outputs/apk/debug/app-debug.apk
