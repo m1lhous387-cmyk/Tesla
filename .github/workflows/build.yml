@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vinylonair.teslabridge"
                   minSdk 26
                   targetSdk 34
-                  versionCode 4
-                  versionName "4.0"
+                  versionCode 5
+                  versionName "5.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -159,7 +159,7 @@ jobs:
                           try {
                               val obj = JSONObject(jsonStr)
                               if (obj.optString("action") == "like") {
-                                  val desiredLiked = if (obj.has("liked")) obj.optBoolean("liked") else null
+                                  val desiredLiked = if (obj.has("liked")) obj.optBoolean("liked") else true
                                   triggerTidalLike(desiredLiked)
                               }
                           } catch (e: Exception) {
@@ -250,9 +250,9 @@ jobs:
                   }
               }
 
-              private fun triggerTidalLike(desiredLiked: Boolean?) {
+              private fun triggerTidalLike(desiredLiked: Boolean) {
                   val target = getTidalController() ?: run {
-                      lastActionLog = " • Azione fallita: Tidal non attivo"
+                      lastActionLog = " • Tidal non attivo"
                       return
                   }
                   val state = target.playbackState
@@ -265,29 +265,29 @@ jobs:
                       name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace") || name.contains("rimuovi")
                   }
 
-                  val setTo = desiredLiked ?: true
                   if (likeAction != null) {
                       target.transportControls.sendCustomAction(likeAction, likeAction.extras)
-                      lastActionLog = if (setTo) " • ♥ Aggiunto (${likeAction.action})" else " • ♡ Rimosso (${likeAction.action})"
+                      lastActionLog = if (desiredLiked) " • ♥ Aggiunto" else " • ♡ Rimosso"
                   } else {
-                      val heartRating = Rating.newHeartRating(setTo)
+                      val heartRating = Rating.newHeartRating(desiredLiked)
                       if (heartRating != null) {
                           target.transportControls.setRating(heartRating)
                       }
-                      lastActionLog = if (setTo) " • ♥ Aggiunto" else " • ♡ Rimosso"
+                      lastActionLog = if (desiredLiked) " • ♥ Aggiunto" else " • ♡ Rimosso"
                   }
               }
 
               private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Boolean {
                   val rating = meta.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
-                      ?: meta.getRating(MediaMetadata.METADATA_KEY_RATING)
-                  if (rating != null && (rating.hasHeart() || rating.isThumbUp())) return true
+                  if (rating != null && rating.isRated) {
+                      return rating.hasHeart() || rating.isThumbUp()
+                  }
 
                   val customActions = state.customActions ?: emptyList()
                   return customActions.any { act ->
                       val id = act.action.lowercase()
                       val name = act.name.toString().lowercase()
-                      id.contains("unfav") || id.contains("unlike") || id.contains("remove") || id.contains("liked") || id.contains("favorited") ||
+                      id.contains("unfav") || id.contains("unlike") || id.contains("remove") ||
                       name.contains("rimuovi") || name.contains("remove")
                   }
               }
@@ -387,7 +387,7 @@ jobs:
                       setPadding(64, 64, 64, 64)
                   }
                   val title = TextView(this).apply {
-                      text = "VinylOnAir • Tesla Bridge v4"
+                      text = "VinylOnAir • Tesla Bridge v5"
                       textSize = 22f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -455,5 +455,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VOA-Tesla-Bridge-v4
+          name: VOA-Tesla-Bridge-v5
           path: app/build/outputs/apk/debug/app-debug.apk
