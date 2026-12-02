@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vinylonair.teslabridge"
                   minSdk 26
                   targetSdk 34
-                  versionCode 5
-                  versionName "5.0"
+                  versionCode 6
+                  versionName "6.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -277,18 +277,11 @@ jobs:
                   }
               }
 
-              private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Boolean {
-                  val rating = meta.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
-                  if (rating != null && rating.isRated) {
-                      return rating.hasHeart() || rating.isThumbUp()
-                  }
-
+              private fun detectLikedState(state: PlaybackState): Boolean {
                   val customActions = state.customActions ?: emptyList()
                   return customActions.any { act ->
                       val id = act.action.lowercase()
-                      val name = act.name.toString().lowercase()
-                      id.contains("unfav") || id.contains("unlike") || id.contains("remove") ||
-                      name.contains("rimuovi") || name.contains("remove")
+                      id.contains("unlike") || id.contains("unfav")
                   }
               }
 
@@ -313,7 +306,7 @@ jobs:
                       val durationSec = (meta.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000.0)
                       val posSec = (state.position / 1000.0)
                       val isPlaying = (state.state == PlaybackState.STATE_PLAYING)
-                      val isLiked = detectLikedState(meta, state)
+                      val isLiked = detectLikedState(state)
 
                       val payload = JSONObject().apply {
                           put("artist", artist)
@@ -387,7 +380,7 @@ jobs:
                       setPadding(64, 64, 64, 64)
                   }
                   val title = TextView(this).apply {
-                      text = "VinylOnAir • Tesla Bridge v5"
+                      text = "VinylOnAir • Tesla Bridge v6"
                       textSize = 22f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -455,5 +448,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VOA-Tesla-Bridge-v5
+          name: VOA-Tesla-Bridge-v6
           path: app/build/outputs/apk/debug/app-debug.apk
