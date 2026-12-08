@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vinylonair.teslabridge"
                   minSdk 26
                   targetSdk 34
-                  versionCode 7
-                  versionName "7.0"
+                  versionCode 8
+                  versionName "8.0"
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -81,6 +81,10 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <queries>
+                  <package android:name="com.aspiro.tidal" />
+              </queries>
               <application
                   android:allowBackup="true"
                   android:label="VOA Tesla Bridge"
@@ -121,13 +125,14 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.media.MediaMetadata
-          import android.media.Rating
           import android.media.session.MediaController
           import android.media.session.MediaSessionManager
           import android.media.session.PlaybackState
+          import android.os.Bundle
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.provider.MediaStore
           import android.webkit.JavascriptInterface
           import android.webkit.WebView
           import android.webkit.WebViewClient
@@ -158,9 +163,12 @@ jobs:
                       handler.post {
                           try {
                               val obj = JSONObject(jsonStr)
-                              if (obj.optString("action") == "like") {
-                                  val desiredLiked = if (obj.has("liked")) obj.optBoolean("liked") else true
-                                  triggerTidalLike(desiredLiked)
+                              if (obj.optString("action") == "play_album") {
+                                  val artist = obj.optString("artist", "").trim()
+                                  val album = obj.optString("album", "").trim()
+                                  if (album.isNotEmpty() || artist.isNotEmpty()) {
+                                      playAlbumOnTidal(artist, album)
+                                  }
                               }
                           } catch (e: Exception) {
                           }
@@ -211,13 +219,9 @@ jobs:
                           clean: true,
                           reconnectPeriod: 2000
                         });
-                        window.mqttConnected = false;
                         client.on('connect', () => {
-                          window.mqttConnected = true;
                           client.subscribe('$cmdTopic');
                         });
-                        client.on('close', () => { window.mqttConnected = false; });
-                        client.on('offline', () => { window.mqttConnected = false; });
                         client.on('message', (t, msg) => {
                           if (t === '$cmdTopic' && window.AndroidBridge) {
                             window.AndroidBridge.onRemoteCommand(msg.toString());
@@ -250,71 +254,55 @@ jobs:
                   }
               }
 
-              private fun triggerTidalLike(desiredLiked: Boolean) {
-                  val target = getTidalController() ?: run {
-                      lastActionLog = " • Tidal non attivo"
-                      return
-                  }
-                  val state = target.playbackState
-                  val customActions = state?.customActions ?: emptyList()
-
-                  val likeAction = customActions.firstOrNull { act ->
-                      val id = act.action.lowercase()
-                      val name = act.name.toString().lowercase()
-                      id.contains("fav") || id.contains("like") || id.contains("heart") || id.contains("love") || id.contains("collection") ||
-                      name.contains("fav") || name.contains("like") || name.contains("preferit") || name.contains("piace") || name.contains("rimuovi")
+              private fun playAlbumOnTidal(artist: String, album: String) {
+                  val query = "$artist$album".trim()
+                  val extras = Bundle().apply {
+                      putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE)
+                      if (artist.isNotEmpty()) putString(MediaStore.EXTRA_MEDIA_ARTIST, artist)
+                      if (album.isNotEmpty()) putString(MediaStore.EXTRA_MEDIA_ALBUM, album)
                   }
 
-                  if (likeAction != null) {
-                      target.transportControls.sendCustomAction(likeAction, likeAction.extras)
-                      lastActionLog = if (desiredLiked) " • ♥ Aggiunto" else " • ♡ Rimosso"
-                  } else {
-                      val heartRating = Rating.newHeartRating(desiredLiked)
-                      if (heartRating != null) {
-                          target.transportControls.setRating(heartRating)
+                  val controller = getTidalController()
+                  if (controller != null && controller.packageName.contains("tidal", ignoreCase = true)) {
+                      try {
+                          controller.transportControls.playFromSearch(query, extras)
+                          lastActionLog = " • ▶ Avvio: $album"
+                          liveStatus = "Comando inviato a Tidal: $query"
+                          return
+                      } catch (_: Exception) {
                       }
-                      lastActionLog = if (desiredLiked) " • ♥ Aggiunto" else " • ♡ Rimosso"
-                  }
-              }
-
-              private fun detectLikedState(meta: MediaMetadata, state: PlaybackState): Pair<Boolean, String> {
-                  val userRating = meta.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
-                  val stdRating = meta.getRating(MediaMetadata.METADATA_KEY_RATING)
-                  val r = userRating ?: stdRating
-
-                  val ratingLiked = if (r != null && r.isRated) {
-                      r.hasHeart() || r.isThumbUp()
-                  } else {
-                      false
                   }
 
-                  val customActions = state.customActions ?: emptyList()
-                  val actionsSummary = customActions.joinToString(",") { "${it.action}(${it.name})" }
-                  val ratingSummary = if (r != null) "style=${r.ratingStyle},rated=${r.isRated},heart=${r.hasHeart()},up=${r.isThumbUp()}" else "null"
-
-                  val actionLiked = customActions.any { act ->
-                      val id = act.action.lowercase()
-                      val name = act.name.toString().lowercase()
-                      id.contains("unlike") || id.contains("unfav") || id.contains("remove") ||
-                      name.contains("rimuovi") || name.contains("remove") || name.contains("unlike")
+                  try {
+                      val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                          setPackage("com.aspiro.tidal")
+                          putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE)
+                          if (artist.isNotEmpty()) putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist)
+                          if (album.isNotEmpty()) putExtra(MediaStore.EXTRA_MEDIA_ALBUM, album)
+                          putExtra(android.app.SearchManager.QUERY, query)
+                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                      startActivity(searchIntent)
+                      lastActionLog = " • ▶ Avvio: $album"
+                      liveStatus = "Apertura Tidal: $query"
+                  } catch (e: Exception) {
+                      lastActionLog = " • Errore avvio Tidal"
+                      liveStatus = "Impossibile avviare Tidal: ${e.message}"
                   }
-
-                  val finalLiked = ratingLiked || actionLiked
-                  return Pair(finalLiked, "[R:$ratingSummary | A:$actionsSummary]")
               }
 
               private fun readTidalAndSend() {
                   try {
                       val target = getTidalController()
                       if (target == null) {
-                          liveStatus = "Nessun player attivo sul telefono"
+                          liveStatus = "Nessun player attivo sul telefono$lastActionLog"
                           return
                       }
 
                       val meta = target.metadata
                       val state = target.playbackState
                       if (meta == null || state == null) {
-                          liveStatus = "Player trovato (${target.packageName}) ma nessun brano"
+                          liveStatus = "Player trovato (${target.packageName}) ma nessun brano$lastActionLog"
                           return
                       }
 
@@ -324,7 +312,6 @@ jobs:
                       val durationSec = (meta.getLong(MediaMetadata.METADATA_KEY_DURATION) / 1000.0)
                       val posSec = (state.position / 1000.0)
                       val isPlaying = (state.state == PlaybackState.STATE_PLAYING)
-                      val (isLiked, debugInfo) = detectLikedState(meta, state)
 
                       val payload = JSONObject().apply {
                           put("artist", artist)
@@ -332,15 +319,14 @@ jobs:
                           put("position", posSec)
                           put("duration", if (durationSec > 0) durationSec else 210.0)
                           put("isPlaying", isPlaying)
-                          put("isLiked", isLiked)
                       }
                       val escaped = payload.toString().replace("\\", "\\\\").replace("'", "\\'")
                       webView.evaluateJavascript("window.sendTrack ? window.sendTrack('$escaped') : 'WAIT'") { res ->
                           val cleanRes = res?.replace("\"", "") ?: ""
                           liveStatus = if (cleanRes == "OK") {
-                              "Inviato: $artist - $title (${posSec.toInt()}s)$lastActionLog\n$debugInfo"
+                              "Inviato: $artist -$title (${posSec.toInt()}s)$lastActionLog"
                           } else {
-                              "Letto: $artist - $title (Connessione cloud...)\n$debugInfo"
+                              "Letto: $artist -$title (Connessione cloud...)"
                           }
                       }
                   } catch (e: SecurityException) {
@@ -366,6 +352,7 @@ jobs:
           import android.app.Activity
           import android.content.Intent
           import android.graphics.Color
+          import android.net.Uri
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
@@ -381,7 +368,7 @@ jobs:
               private val statusUpdater = object : Runnable {
                   override fun run() {
                       statusText.text = BridgeForegroundService.liveStatus
-                      btnToggle.text = if (BridgeForegroundService.isServiceRunning) "SYNC ATTIVO (Tocca per fermare)" else "2. AVVIA SYNC ORA"
+                      btnToggle.text = if (BridgeForegroundService.isServiceRunning) "SYNC ATTIVO (Tocca per fermare)" else "3. AVVIA SYNC ORA"
                       uiHandler.postDelayed(this, 800)
                   }
               }
@@ -398,7 +385,7 @@ jobs:
                       setPadding(64, 64, 64, 64)
                   }
                   val title = TextView(this).apply {
-                      text = "VinylOnAir • Tesla Bridge v7"
+                      text = "VinylOnAir • Tesla Bridge v8"
                       textSize = 22f
                       setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
@@ -416,8 +403,19 @@ jobs:
                           startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                       }
                   }
+                  val btnOverlay = Button(this).apply {
+                      text = "2. Consenti Avvio Tidal in Background"
+                      setOnClickListener {
+                          if (!Settings.canDrawOverlays(this@MainActivity)) {
+                              val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                              startActivity(i)
+                          } else {
+                              Toast.makeText(this@MainActivity, "Permesso già attivo!", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                  }
                   btnToggle = Button(this).apply {
-                      text = "2. AVVIA SYNC ORA"
+                      text = "3. AVVIA SYNC ORA"
                       textSize = 16f
                       setOnClickListener {
                           val room = input.text.toString().trim().uppercase().ifEmpty { "TESLA-DAVIDE" }
@@ -433,16 +431,17 @@ jobs:
                   }
                   statusText = TextView(this).apply {
                       text = "In attesa..."
-                      textSize = 13f
+                      textSize = 14f
                       setTextColor(Color.parseColor("#7DD3FC"))
                       gravity = Gravity.CENTER
                   }
 
                   root.addView(title)
-                  root.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 36 })
-                  root.addView(btnPerm, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 36 })
-                  root.addView(btnToggle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 20 })
-                  root.addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 36 })
+                  root.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 32 })
+                  root.addView(btnPerm, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 28 })
+                  root.addView(btnOverlay, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 16 })
+                  root.addView(btnToggle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 16 })
+                  root.addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 32 })
                   setContentView(root)
               }
 
@@ -466,5 +465,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VOA-Tesla-Bridge-v7
+          name: VOA-Tesla-Bridge-v8
           path: app/build/outputs/apk/debug/app-debug.apk
